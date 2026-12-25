@@ -25,6 +25,25 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
+      - name: Android-Testumgebung laden und prüfen
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/test-sdk"
+          cd "$RUNNER_TEMP/test-sdk"
+          fetch_sdk() {
+            local jar="android-all-instrumented-$1.jar"
+            local path="org/robolectric/android-all-instrumented/$1/$jar"
+            for mirror in https://maven-central.storage-download.googleapis.com/maven2 https://repo.maven.apache.org/maven2; do
+              if curl -fsSL --retry 2 --retry-delay 4 "$mirror/$path" -o "$jar" &&
+                 echo "$2  $jar" | sha512sum -c; then
+                return 0
+              fi
+            done
+            return 1
+          }
+          fetch_sdk 14-robolectric-10818077-i7 7cdc0b1306e7865f1acd25a363073149654caee5b8e278c5ae37ff4724185724eff39f0b0111800b521e640bb28698d9d2e655134a801569a0f07470e7b5f455
+          fetch_sdk 15-robolectric-12650502-i7 87bdd0341838f5f630e1ff412ab29cb2f06e0f8cb7751f14679d11b4ee6084873001f8f6a8581ae6e139fa7c9a654b632412827430f984ebecc3c2588674f7e7
+          echo "SCAN_TEST_SDK=$PWD" >> "$GITHUB_ENV"
       - run: ./gradlew testDebugUnitTest lintDebug assembleDebug
       - uses: actions/upload-artifact@v4
         with:
