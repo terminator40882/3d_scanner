@@ -1,0 +1,91 @@
+name: Android
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew testDebugUnitTest lintDebug assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Scanraum-Debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Testberichte
+          path: app/build/reports/
+
+  release:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Signierte App bauen
+        env:
+          SCAN_P12: ${{ secrets.SCAN_P12 }}
+          SCAN_PASSWORD: ${{ secrets.SCAN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$SCAN_P12" || -z "$SCAN_PASSWORD" ]]; then
+            echo "::notice::Für neue signierte Builds fehlen SCAN_P12 und SCAN_PASSWORD. Die geprüfte Erstversion bleibt verfügbar."
+            exit 0
+          fi
+          export SCAN_KEY="$RUNNER_TEMP/scanraum.p12"
+          trap 'rm -f "$SCAN_KEY"' EXIT
+          umask 077
+          printf '%s' "$SCAN_P12" | base64 --decode > "$SCAN_KEY"
+          unset SCAN_P12
+          export SCAN_BUILD=$((GITHUB_RUN_NUMBER + 1))
+          ./gradlew --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk Scanraum.apk
+          echo "TAG=v0.1.$SCAN_BUILD" >> "$GITHUB_ENV"
+      - name: Erste lokal signierte Version bereitstellen
+        if: env.TAG == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view v0.1.1 >/dev/null 2>&1 || gh release view >/dev/null 2>&1; then exit 0; fi
+          curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/1fd9fc9466ffe47d8f1036168746cdd1982e767c/Scanraum.apk" -o Scanraum.apk
+          echo "6dc6f01a03f880cc195425f8317db41f3ea2db1952fffb87ba20e2968f454b8d  Scanraum.apk" | sha256sum -c
+          echo "TAG=v0.1.1" >> "$GITHUB_ENV"
+      - name: APK prüfen und veröffentlichen
+        if: env.TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs Scanraum.apk | grep -F 'b8b839fb34d61f22efdd21692312798c4f4b1a70f0be8e2b99de455c62be2386'
+          sha256sum Scanraum.apk > Scanraum.apk.sha256
+          gh release create "$TAG" Scanraum.apk Scanraum.apk.sha256 --target "$GITHUB_SHA" --title "Scanraum $TAG" --notes "Android ab Version 10. Die APK herunterladen und öffnen. Experimentelle Formrekonstruktion aus Konturen. Maße vor der Fertigung prüfen."

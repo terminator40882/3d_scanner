@@ -1,0 +1,51 @@
+plugins { id 'com.android.application' version '8.9.2' }
+
+android {
+    namespace 'de.scanraum'
+    compileSdk 35
+    testOptions {
+        unitTests.includeAndroidResources = true
+        unitTests.all {
+            systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+            systemProperty 'maven.repo.local', new File(gradle.gradleUserHomeDir, 'robolectric').absolutePath
+        }
+    }
+    defaultConfig {
+        applicationId 'de.scanraum'
+        minSdk 29
+        targetSdk 35
+        versionCode = (System.getenv('SCAN_BUILD') ?: '1').toInteger()
+        versionName "0.1.${versionCode}"
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    signingConfigs {
+        production {
+            if (System.getenv('SCAN_KEY')) {
+                storeFile file(System.getenv('SCAN_KEY'))
+                storePassword System.getenv('SCAN_PASSWORD')
+                keyAlias 'scanraum'
+                keyPassword System.getenv('SCAN_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        debug { applicationIdSuffix '.debug' }
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            if (System.getenv('SCAN_KEY')) signingConfig signingConfigs.production
+        }
+    }
+}
+dependencies {
+    implementation 'androidx.camera:camera-camera2:1.4.2'
+    implementation 'androidx.camera:camera-lifecycle:1.4.2'
+    implementation 'androidx.camera:camera-view:1.4.2'
+    implementation 'androidx.activity:activity:1.10.1'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+}
